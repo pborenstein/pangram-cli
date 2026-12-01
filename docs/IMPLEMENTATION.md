@@ -57,6 +57,7 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 - [x] README and CHANGELOG (Unreleased)
 - [x] CLAUDE.md with project facts and output contract
 - [x] `--usage` / `--balance` free account queries for tlapoatl (DEC-009)
+- [x] `-n` / `--dry-run` cost estimate without an API call (DEC-010)
 - [ ] Cut v0.3.0 (breaking: argument and `x-pb-data` changes)
 - [ ] Split bulk jobs over 1,000 billable blocks (API returns 413)
 - [ ] Consider a stdin multi-input mode (JSON lines with `id` and `text`) so tlapoatl can use bulk without temp files or `-s`

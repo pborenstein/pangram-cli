@@ -36,3 +36,19 @@
 
 **Files**: `pangram_cli/cli.py`, `tests/test_cli.py`, `README.md`, `CHANGELOG.md`, `CLAUDE.md`, commit `9355d72`
 
+## Entry 7: --dry-run and v0.3.0 (2026-11-30)
+
+**What**: Added `-n` / `--dry-run`, which prints words, billable blocks, and estimated cost per input (plus a bulk total) without calling the API. Cut v0.3.0.
+
+**Why**: With Pangram 4 pricing, knowing the cost before a run matters, and the estimate needs only the text.
+
+**How**:
+
+- Reuses `pb_data()` and the single/bulk rate choice; applies `-s`
+- Live check on the two vault notes: $1.56 total, matching the measured bulk charge
+- Usage rose to $5.51 / 10 requests from calls outside this session (likely tlapoatl)
+
+**Decisions**: DEC-010
+
+**Files**: `pangram_cli/cli.py`, `tests/test_cli.py`, `README.md`, `CHANGELOG.md`, `CLAUDE.md`
+

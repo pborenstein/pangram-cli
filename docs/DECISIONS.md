@@ -128,3 +128,17 @@ Architectural decisions for pangram-cli. Search with `grep -i "keyword" docs/DEC
 
 **Consequences**: Additive change to the output contract (CLAUDE.md). Amounts stay decimal strings, so callers parse them with Decimal.
 
+---
+
+### DEC-010: Dry run uses the same estimate as a real run (2026-11-30)
+
+**Status**: Active
+
+**Context**: Cost is 10x what it was under Pangram 3, and the only estimate was `x-pb-data`, which arrives after the call is billed. `pb_data()` already works from the text alone.
+
+**Decision**: `-n` / `--dry-run` runs the normal input path (read, `-s`, drop empties, choose single or bulk rate) and prints `pb_data()` for each input without creating a client or needing a key. `--json` reuses the classification shapes with only `x-pb-data`. Conditions a real run would fail on (empty input, bulk over 1,000 blocks) exit 1.
+
+**Alternatives considered**: A separate `--estimate` that ignores `-s` (would not match what a real run sends); estimating from the API's window counts (not available without a call, and higher than billing).
+
+**Consequences**: The dry-run estimate matched the measured $1.56 bulk charge exactly. tlapoatl can use `pangram -n --json` for its own dry-run mode.
+
