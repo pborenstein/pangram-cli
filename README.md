@@ -35,6 +35,7 @@ as one bulk job, with each file's path as its item id.
 |------|-------------|
 | `--model NAME` | Detection model selector (default `pangram-4`, which tracks the latest 4.x) |
 | `-s`, `--strip-frontmatter` | Remove a leading YAML frontmatter block before classifying |
+| `-n`, `--dry-run` | Show words, billable blocks, and estimated cost per input without calling the API (no key needed) |
 | `--usage` | Show this key's request count and cost for a UTC month (free, reads no input) |
 | `--month YYYY-MM` | Month for `--usage` (default: current UTC month) |
 | `--balance` | Show the account's credit balance in USD (free, reads no input) |
@@ -61,6 +62,22 @@ Each result also carries an `x-pb-data` object computed by this CLI:
 | `words_total` | Whitespace-separated words in the text as submitted (after `-s`) |
 | `billable_blocks` | Started 100-word blocks, minimum 1 |
 | `estimated_cost_usd` | `billable_blocks` x $0.05 for a single input, x $0.04 per block in a bulk job (rates measured 2026-11-30) |
+
+### Estimating cost
+
+`--dry-run` applies `-s` if given, counts words, and prints what a real run
+would bill, without calling the API:
+
+```
+$ pangram -n -s essay.md notes.md
+essay.md: 2428 words, 25 blocks, $1.00
+notes.md: 1363 words, 14 blocks, $0.56
+total: 2 inputs, 3791 words, 39 blocks, $1.56 (bulk)
+```
+
+With `--json` each result has only `x-pb-data` (plus `id` for several inputs).
+Empty inputs and bulk jobs over 1,000 blocks are reported on stderr with exit
+status 1, since a real run would fail on them.
 
 ### Account queries
 

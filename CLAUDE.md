@@ -99,6 +99,10 @@ Stable facts that sessions need. Current work state lives in
   - Exit status is 0 if every input succeeded and 1 if any input failed
     or the API call errored.
   - Errors go to stderr; stdout carries only results.
+  - `--dry-run` (`-n`) makes no API call and needs no key. Its `--json`
+    output has the same shapes with only `x-pb-data` (plus `id` for
+    several inputs). Plain output adds a `total:` line for bulk. Empty
+    inputs or a bulk job over 1,000 blocks exit 1.
   - `--usage [--month YYYY-MM]` and `--balance` are free account queries
     that read no input. With `--json` they print the SDK's AccountUsage
     (`month`, `total_requests`, `total_cost_usd`) or AccountBalance

@@ -240,3 +240,52 @@ def test_account_error_is_clean(client: MagicMock) -> None:
     assert "401" in result.stderr
     assert result.stdout == ""
 
+
+def test_dry_run_single_needs_no_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("PANGRAM_API_KEY")
+    f = write(tmp_path, "a.md", "---\ntitle: x\n---\n" + " ".join(["w"] * 250))
+    with patch("pangram_cli.cli.Pangram") as mock_pangram, patch("pangram_cli.cli.load_dotenv"):
+        result = CliRunner().invoke(main, ["-n", "-s", f])
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "250 words, 3 blocks, $0.15"
+    mock_pangram.assert_not_called()
+
+
+def test_dry_run_bulk_plain_with_total(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", " ".join(["w"] * 2428))
+    b = write(tmp_path, "b.md", " ".join(["w"] * 1363))
+    result = CliRunner().invoke(main, ["--dry-run", a, b])
+    assert result.exit_code == 0
+    assert result.stdout.splitlines() == [
+        f"{a}: 2428 words, 25 blocks, $1.00",
+        f"{b}: 1363 words, 14 blocks, $0.56",
+        "total: 2 inputs, 3791 words, 39 blocks, $1.56 (bulk)",
+    ]
+    client.submit_bulk.assert_not_called()
+
+
+def test_dry_run_json(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", "one two")
+    single = json.loads(CliRunner().invoke(main, ["-n", "--json", a]).stdout)
+    assert single == {
+        "x-pb-data": {"words_total": 2, "billable_blocks": 1, "estimated_cost_usd": 0.05}
+    }
+    b = write(tmp_path, "b.md", "three")
+    multi = json.loads(CliRunner().invoke(main, ["-n", "--json", a, b]).stdout)
+    assert [r["id"] for r in multi] == [a, b]
+    assert multi[0]["x-pb-data"]["estimated_cost_usd"] == 0.04
+
+
+def test_dry_run_reports_empty_and_bulk_limit(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", " ".join(["w"] * 60000))
+    b = write(tmp_path, "b.md", " ".join(["w"] * 50000))
+    e = write(tmp_path, "e.md", "")
+    result = CliRunner().invoke(main, ["-n", a, b, e])
+    assert result.exit_code == 1
+    assert f"{e}: error: empty input" in result.stderr
+    assert "1100 blocks exceeds the bulk limit of 1000" in result.stderr
+
+
+def test_dry_run_rejects_account_flags(client: MagicMock) -> None:
+    assert CliRunner().invoke(main, ["-n", "--usage"]).exit_code == 2
+
