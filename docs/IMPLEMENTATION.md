@@ -7,7 +7,7 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 | Phase | Name | Status |
 |-------|------|--------|
 | 0 | MVP | Complete |
-| 1 | Multi-file / Bulk | Planning |
+| 1 | Pangram 4 rewrite + bulk | In progress |
 
 ## Phase 0: MVP (Complete)
 
@@ -28,8 +28,8 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 - [x] `x-pb-data` pocket: `words_total`, `credit_cost` (ceil / 1000)
 - [x] MIT license + README with pangram.com links
 - [x] v0.1.0 released to GitHub
-- [ ] v0.2.0 release
-- [ ] Strip frontmatter before classify (inflates word count unnecessarily)
+- [x] v0.2.0 release
+- [x] Strip frontmatter before classify (done in Phase 1 as `-s`)
 
 ### Notes
 
@@ -40,25 +40,30 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 
 ---
 
-## Phase 1: Multi-file / Bulk (Planning)
+## Phase 1: Pangram 4 rewrite + bulk (In progress)
 
-**Goal**: `pangram file1.md file2.md ...` — submit all files as a bulk job, wait once, print results.
+**Goal**: Rewrite for Pangram 4 / `pangram-sdk` 1.2.0, add multi-file bulk support, and settle the `--json` contract that tlapoatl depends on.
 
-### SDK bulk API notes
+### Tasks
 
-- `submit_bulk(text=[...])` — plain list of strings; returns `bulk_id`
-- `submit_bulk(items=[{"id": "...", "text": "..."}])` — use filename as `id` so results map back to files
-- `wait_for_bulk(bulk_id)` — polls until terminal status: `succeeded`, `failed`, or `partial`
-- `get_bulk_results()` — fetches all results into memory; use `get_bulk_results_page()` for large batches
-- Terminal status `partial` means some succeeded, some failed — CLI must handle gracefully
-- No hard rate limits or item count limits documented; page size max is 1000 items per API call
-- `batch_predict()` is deprecated as of August 2026 — it was sequential `predict()` calls, not parallel
-- Completion time: "depends on number and length of submitted items and current system load"
+- [x] Upgrade `pangram-sdk` 0.3.1 to 1.2.0, require `>=1.2.0`
+- [x] Arguments are files, stdin for text (DEC-004)
+- [x] `--model`, default `pangram-4` (DEC-005)
+- [x] One input uses predict, several use bulk, with idempotency key (DEC-006)
+- [x] Partial bulk failure: results on stdout, errors on stderr, exit 1
+- [x] `x-pb-data` cost fields from measured billing (DEC-007)
+- [x] `-s` / `--strip-frontmatter` (DEC-008)
+- [x] Live test: single predict and a two-file bulk job
+- [x] README and CHANGELOG (Unreleased)
+- [x] CLAUDE.md with project facts and output contract
+- [ ] Cut v0.3.0 (breaking: argument and `x-pb-data` changes)
+- [ ] Split bulk jobs over 1,000 billable blocks (API returns 413)
+- [ ] Consider a stdin multi-input mode (JSON lines with `id` and `text`) so tlapoatl can use bulk without temp files or `-s`
 
-### Open questions
+### Notes
 
-- What's the right CLI shape? `pangram file1.md file2.md` or `pangram --bulk file1.md file2.md`?
-- Should it also accept a glob? `pangram *.md`
-- Output format: one line per file (`filename: Human`) or a table?
-- How to handle `partial` — show what succeeded, report failures separately?
-- Progress indicator while waiting? (bulk jobs on large batches could take a while)
+- SDK: `pangram-sdk` 1.2.0. Results are TypedDicts (plain dicts).
+- Errors: mostly `ValueError`, plus `TimeoutError` and `requests.RequestException`
+- Bulk: `submit_bulk(items, model, idempotency_key)`, `wait_for_bulk`, `get_bulk_results` (`items` with `result`, plus `failed_items`). Results kept 48 hours.
+- Models on this key: `default`, `pangram-4`, `pangram-4.1`. Server also lists `pangram-3`, `pangram-4.1-d`, `pangram-nano-1.7b` (403 here).
+- Pricing: $0.05 per started 100 words, bulk $0.04 (verified 2026-11-30). Pangram 3 was $0.05 per 1,000 words.
