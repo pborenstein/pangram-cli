@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed (breaking)
+
+- Rewritten for Pangram 4 and `pangram-sdk` 1.2.0
+- Positional arguments are now file paths; text comes from stdin (`-` or no arguments). Text can no longer be passed as an argument.
+- `--json` `x-pb-data` replaces `credit_cost` with `billable_blocks` and `estimated_cost_usd`; `words_total` is now a whitespace word count of the submitted text
+- Errors go to stderr; exit status is 1 if any input fails
+
+### Added
+
+- `--model` (default `pangram-4`); the model is always passed explicitly
+- Multiple files are submitted as one bulk job (20% cheaper), with an idempotency key so retries are not billed twice. `--json` gives an array with `id` per file.
+- `-s` / `--strip-frontmatter` removes a leading YAML frontmatter block
+- `CLAUDE.md` with project facts and the `--json` output contract
+
 ## [0.2.0] - 2026-06-17
 
 ### Added

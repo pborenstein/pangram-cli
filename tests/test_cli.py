@@ -1,74 +1,185 @@
 """Tests for the pangram CLI."""
 
+import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 from click.testing import CliRunner
-from pangram_cli.cli import main
+
+from pangram_cli.cli import DEFAULT_MODEL, main, pb_data, strip_fm
 
 
-def test_empty_input_shows_help() -> None:
-    """Empty input prints help and exits cleanly."""
-    runner = CliRunner()
-    result = runner.invoke(main, input="")
+@pytest.fixture(autouse=True)
+def api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANGRAM_API_KEY", "test-key")
+
+
+@pytest.fixture
+def client():
+    with patch("pangram_cli.cli.Pangram") as mock_pangram:
+        yield mock_pangram.return_value
+
+
+def write(tmp_path: Path, name: str, text: str) -> str:
+    p = tmp_path / name
+    p.write_text(text)
+    return str(p)
+
+
+def test_empty_stdin_shows_help() -> None:
+    result = CliRunner().invoke(main, input="")
     assert result.exit_code == 0
     assert "Usage:" in result.output
 
 
-def test_missing_api_key_shows_clean_error() -> None:
-    """Missing API key prints a clean message, no traceback."""
-    runner = CliRunner()
-    with patch("pangram_cli.cli.Pangram") as mock_pangram:
-        mock_pangram.side_effect = ValueError("API key is required.")
-        result = runner.invoke(main, ["the struggle is real"])
-    assert result.exit_code != 0
+def test_missing_api_key_shows_clean_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PANGRAM_API_KEY")
+    with patch("pangram_cli.cli.load_dotenv"):
+        result = CliRunner().invoke(main, input="the struggle is real")
+    assert result.exit_code == 1
     assert "PANGRAM_API_KEY" in result.output
     assert "Traceback" not in result.output
-    assert "PangramText" not in result.output
 
 
-def test_json_output() -> None:
-    """--json flag prints the full response as JSON."""
-    runner = CliRunner()
-    mock_response = {"prediction_short": "Human", "fraction_human": 1.0, "windows": []}
-
-    with patch("pangram_cli.cli.Pangram") as mock_pangram:
-        mock_pangram.return_value.predict.return_value = mock_response
-        result = runner.invoke(main, ["--json", "This is some text."])
-
+def test_stdin_uses_predict_with_default_model(client: MagicMock) -> None:
+    client.predict.return_value = {"prediction_short": "Human", "windows": []}
+    result = CliRunner().invoke(main, input="Some text.")
     assert result.exit_code == 0
-    import json
+    assert result.output.strip() == "Human"
+    client.predict.assert_called_once_with("Some text.", model=DEFAULT_MODEL)
+    client.submit_bulk.assert_not_called()
+
+
+def test_model_option(client: MagicMock, tmp_path: Path) -> None:
+    client.predict.return_value = {"prediction_short": "AI", "windows": []}
+    f = write(tmp_path, "a.md", "text")
+    CliRunner().invoke(main, ["--model", "pangram-4.1", f])
+    client.predict.assert_called_once_with("text", model="pangram-4.1")
+
+
+def test_single_file_json_has_pb_data(client: MagicMock, tmp_path: Path) -> None:
+    client.predict.return_value = {"prediction_short": "Human", "windows": [{"word_count": 999}]}
+    f = write(tmp_path, "a.md", " ".join(["word"] * 201))
+    result = CliRunner().invoke(main, ["--json", f])
     parsed = json.loads(result.output)
     assert parsed["prediction_short"] == "Human"
-
-
-def test_json_output_includes_cost() -> None:
-    """--json output includes x-pb-cost field with ceiling credit count."""
-    runner = CliRunner()
-    mock_response = {
-        "prediction_short": "Human",
-        "fraction_human": 1.0,
-        "windows": [
-            {"word_count": 600},
-            {"word_count": 450},
-        ]
+    assert parsed["x-pb-data"] == {
+        "words_total": 201,
+        "billable_blocks": 3,
+        "estimated_cost_usd": 0.15,
     }
 
-    with patch("pangram_cli.cli.Pangram") as mock_pangram:
-        mock_pangram.return_value.predict.return_value = mock_response
-        result = runner.invoke(main, ["--json", "Some text."])
 
-    import json
-    parsed = json.loads(result.output)
-    assert "x-pb-data" in parsed
-    assert parsed["x-pb-data"]["words_total"] == 1050
-    assert parsed["x-pb-data"]["credit_cost"] == 2  # ceil(1050/1000)
+def test_pb_data_blocks() -> None:
+    assert pb_data("one", 0.05)["billable_blocks"] == 1
+    assert pb_data(" ".join(["w"] * 100), 0.05)["billable_blocks"] == 1
+    assert pb_data(" ".join(["w"] * 101), 0.05)["billable_blocks"] == 2
+    assert pb_data(" ".join(["w"] * 2428), 0.04)["estimated_cost_usd"] == 1.0
 
 
-def test_classify_text() -> None:
-    """CLI calls predict() with the given text and prints the result."""
-    runner = CliRunner()
-    with patch("pangram_cli.cli.Pangram") as mock_pangram:
-        mock_pangram.return_value.predict.return_value = {"prediction_short": "Human"}
-        result = runner.invoke(main, ["This is some text to classify."])
+def bulk_client(client: MagicMock, items: list, failed: list | None = None) -> None:
+    client.submit_bulk.return_value = {"bulk_id": "b1", "status": "queued"}
+    client.wait_for_bulk.return_value = {"status": "succeeded"}
+    client.get_bulk_results.return_value = {
+        "bulk_id": "b1",
+        "total_items": len(items) + len(failed or []),
+        "items": items,
+        "failed_items": failed or [],
+    }
 
+
+def test_multiple_files_use_bulk(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", "alpha")
+    b = write(tmp_path, "b.md", "beta")
+    bulk_client(client, [
+        {"id": b, "result": {"prediction_short": "AI", "windows": []}},
+        {"id": a, "result": {"prediction_short": "Human", "windows": []}},
+    ])
+    result = CliRunner().invoke(main, [a, b])
     assert result.exit_code == 0
-    assert "Human" in result.output
+    assert result.output.splitlines() == [f"{a}: Human", f"{b}: AI"]
+    kwargs = client.submit_bulk.call_args.kwargs
+    assert kwargs["items"] == [{"id": a, "text": "alpha"}, {"id": b, "text": "beta"}]
+    assert kwargs["model"] == DEFAULT_MODEL
+    assert kwargs["idempotency_key"]
+    client.predict.assert_not_called()
+
+
+def test_bulk_partial_failure(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", "alpha")
+    b = write(tmp_path, "b.md", "beta")
+    bulk_client(
+        client,
+        [{"id": a, "result": {"prediction_short": "Human", "windows": []}}],
+        [{"id": b, "stage": "STAGE_FAILED", "error": "too short"}],
+    )
+    result = CliRunner().invoke(main, [a, b])
+    assert result.exit_code == 1
+    assert result.stdout.strip() == f"{a}: Human"
+    assert f"{b}: error: too short" in result.stderr
+
+
+def test_bulk_json_is_array_with_ids(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", "alpha")
+    b = write(tmp_path, "b.md", "beta")
+    bulk_client(client, [
+        {"id": a, "result": {"prediction_short": "Human", "windows": [{"word_count": 5}]}},
+        {"id": b, "result": {"prediction_short": "AI", "windows": [{"word_count": 5}]}},
+    ])
+    result = CliRunner().invoke(main, ["--json", a, b])
+    parsed = json.loads(result.output)
+    assert [r["id"] for r in parsed] == [a, b]
+    assert parsed[0]["x-pb-data"] == {
+        "words_total": 1,
+        "billable_blocks": 1,
+        "estimated_cost_usd": 0.04,
+    }
+
+
+def test_empty_file_reported_not_submitted(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", "alpha")
+    e = write(tmp_path, "empty.md", "  \n")
+    client.predict.return_value = {"prediction_short": "Human", "windows": []}
+    result = CliRunner().invoke(main, [a, e])
+    assert result.exit_code == 1
+    assert result.stdout.strip() == f"{a}: Human"
+    assert f"{e}: error: empty input" in result.stderr
+    client.submit_bulk.assert_not_called()
+
+
+def test_api_error_is_clean(client: MagicMock) -> None:
+    client.predict.side_effect = ValueError("Pangram API error 402: insufficient balance")
+    result = CliRunner().invoke(main, input="text")
+    assert result.exit_code == 1
+    assert "insufficient balance" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_strip_fm() -> None:
+    assert strip_fm("---\ntitle: x\ntags: []\n---\n\nBody text.\n") == "Body text.\n"
+    assert strip_fm("\ufeff---\r\na: 1\r\n...\r\nBody") == "Body"
+    assert strip_fm("No frontmatter\n---\nlater rule") == "No frontmatter\n---\nlater rule"
+    assert strip_fm("---\nunterminated: true\nBody") == "---\nunterminated: true\nBody"
+
+
+def test_strip_frontmatter_flag(client: MagicMock, tmp_path: Path) -> None:
+    client.predict.return_value = {"prediction_short": "Human", "windows": []}
+    f = write(tmp_path, "a.md", "---\ntitle: x\n---\nBody.")
+    CliRunner().invoke(main, ["-s", f])
+    client.predict.assert_called_once_with("Body.", model=DEFAULT_MODEL)
+
+
+def test_frontmatter_kept_without_flag(client: MagicMock, tmp_path: Path) -> None:
+    client.predict.return_value = {"prediction_short": "Human", "windows": []}
+    f = write(tmp_path, "a.md", "---\ntitle: x\n---\nBody.")
+    CliRunner().invoke(main, [f])
+    client.predict.assert_called_once_with("---\ntitle: x\n---\nBody.", model=DEFAULT_MODEL)
+
+
+def test_frontmatter_only_file_is_empty(client: MagicMock, tmp_path: Path) -> None:
+    f = write(tmp_path, "a.md", "---\ntitle: x\n---\n\n")
+    result = CliRunner().invoke(main, ["-s", f])
+    assert result.exit_code == 1
+    assert "empty input" in result.stderr
+    client.predict.assert_not_called()

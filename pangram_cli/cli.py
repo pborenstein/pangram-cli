@@ -1,48 +1,178 @@
 """Command-line interface for pangram-cli."""
 
+import hashlib
 import json
 import math
+import os
 import sys
+from typing import Any
+
 import click
+import requests
 from dotenv import load_dotenv
 from pangram import Pangram
+
 from . import __version__
 
 load_dotenv()
 
+DEFAULT_MODEL = "pangram-4"
+
+# Pangram 4 bills per started 100-word block, minimum one block per input.
+# Words are counted by whitespace split of the submitted text (window word_count
+# runs higher). Rates measured 2026-11-30 against get_usage():
+#   predict: 50 words = $0.05, 250 words = $0.15
+#   bulk:    2428 + 1363 words = 25 + 14 blocks = $1.56
+WORDS_PER_BLOCK = 100
+PREDICT_PRICE_PER_BLOCK_USD = 0.05
+BULK_PRICE_PER_BLOCK_USD = 0.04
+
+Result = dict[str, Any]
+
+
+def pb_data(text: str, price_per_block: float) -> dict[str, Any]:
+    """Client-computed fields for the x-pb-data pocket, from the text as submitted."""
+    words = len(text.split())
+    blocks = max(1, math.ceil(words / WORDS_PER_BLOCK))
+    return {
+        "words_total": words,
+        "billable_blocks": blocks,
+        "estimated_cost_usd": round(blocks * price_per_block, 2),
+    }
+
+
+def strip_fm(text: str) -> str:
+    """Remove a leading YAML frontmatter block (--- ... --- or ...). Unterminated blocks are kept."""
+    lines = text.lstrip("\ufeff").splitlines(keepends=True)
+    if not lines or lines[0].rstrip() != "---":
+        return text
+    for n, line in enumerate(lines[1:], start=1):
+        if line.rstrip() in ("---", "..."):
+            return "".join(lines[n + 1 :]).lstrip("\r\n")
+    return text
+
+
+def read_inputs(files: tuple[str, ...]) -> list[tuple[str, str]]:
+    """Return (id, text) pairs. No files means stdin. Duplicate paths are dropped."""
+    paths = list(dict.fromkeys(files)) or ["-"]
+    inputs = []
+    for path in paths:
+        if path == "-":
+            inputs.append(("-", sys.stdin.read()))
+        else:
+            with open(path, encoding="utf-8") as f:
+                inputs.append((path, f.read()))
+    return inputs
+
+
+def idempotency_key(model: str, items: list[dict[str, str]]) -> str:
+    """Stable key so a retried submission replays the original job instead of billing again."""
+    payload = json.dumps({"model": model, "items": items}, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def run_bulk(client: Pangram, model: str, items: list[dict[str, str]]) -> dict[str, Result]:
+    """Submit items as one bulk job. Returns id -> result, or id -> {"error": ...}."""
+    job = client.submit_bulk(
+        items=items, model=model, idempotency_key=idempotency_key(model, items)
+    )
+    bulk_id = str(job["bulk_id"])
+    if sys.stderr.isatty():
+        click.echo(f"Bulk job {bulk_id}: {len(items)} inputs, waiting...", err=True)
+    client.wait_for_bulk(bulk_id)
+    results = client.get_bulk_results(bulk_id)
+
+    out: dict[str, Result] = {}
+    for item in results["items"]:
+        if item.get("result") is not None:
+            out[str(item["id"])] = dict(item["result"])  # type: ignore[arg-type]
+        else:
+            out[str(item["id"])] = {"error": item.get("error") or item.get("stage")}
+    for failed in results["failed_items"]:
+        out[str(failed["id"])] = {"error": failed.get("error") or failed.get("stage")}
+    return out
+
 
 @click.command()
 @click.version_option(version=__version__, prog_name="pangram")
-@click.option("--json", "output_json", is_flag=True, default=False, help="Output full JSON response.")
-@click.argument("text", default="-", required=False)
-def main(text: str, output_json: bool) -> None:
+@click.option("--json", "output_json", is_flag=True, help="Output full JSON response.")
+@click.option(
+    "--strip-frontmatter",
+    "-s",
+    is_flag=True,
+    help="Remove a leading YAML frontmatter block before classifying.",
+)
+@click.option(
+    "--model",
+    default=DEFAULT_MODEL,
+    show_default=True,
+    help="Detection model selector (see your key's models with the SDK's list_models()).",
+)
+@click.argument(
+    "files", nargs=-1, type=click.Path(exists=True, dir_okay=False, allow_dash=True)
+)
+def main(
+    files: tuple[str, ...], output_json: bool, strip_frontmatter: bool, model: str
+) -> None:
     """Detect AI-generated text using the Pangram Labs API.
 
-    TEXT can be a string or '-' to read from stdin.
+    FILES are text files to classify. With no FILES, or '-', read from stdin.
+    Multiple files are submitted as a single bulk job.
     """
-    if text == "-":
-        text = sys.stdin.read()
+    inputs = read_inputs(files)
+    if strip_frontmatter:
+        inputs = [(i, strip_fm(text)) for i, text in inputs]
+    empty = [i for i, text in inputs if not text.strip()]
+    inputs = [(i, text) for i, text in inputs if text.strip()]
 
-    if not text.strip():
+    if not inputs and not files:
         click.echo(main.get_help(click.Context(main)))
         sys.exit(0)
 
-    try:
-        client = Pangram()
-        result = client.predict(text)
-    except ValueError:
-        click.echo("Error: PANGRAM_API_KEY is not set. Add it to .env or set it in your environment.")
+    if not os.environ.get("PANGRAM_API_KEY"):
+        click.echo(
+            "Error: PANGRAM_API_KEY is not set. Add it to .env or set it in your environment.",
+            err=True,
+        )
         sys.exit(1)
 
+    results: dict[str, Result] = {i: {"error": "empty input"} for i in empty}
+    texts = dict(inputs)
+    price = PREDICT_PRICE_PER_BLOCK_USD if len(inputs) == 1 else BULK_PRICE_PER_BLOCK_USD
+    try:
+        client = Pangram()
+        if len(inputs) == 1:
+            only_id, only_text = inputs[0]
+            results[only_id] = dict(client.predict(only_text, model=model))
+        elif inputs:
+            items = [{"id": i, "text": text} for i, text in inputs]
+            results.update(run_bulk(client, model, items))
+    except (ValueError, TimeoutError, requests.RequestException) as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    ordered = list(dict.fromkeys(files)) or ["-"]
+    failed = [i for i in ordered if "error" in results.get(i, {"error": "missing"})]
+    single = len(ordered) == 1
+
     if output_json:
-        words_total = sum(w.get("word_count", 0) for w in result.get("windows", []))
-        result["x-pb-data"] = {
-            "words_total": words_total,
-            "credit_cost": math.ceil(words_total / 1000),
-        }
-        click.echo(json.dumps(result, indent=2))
+        rows = []
+        for i in ordered:
+            r = results.get(i, {"error": "no result returned"})
+            row = r if "error" in r else {**r, "x-pb-data": pb_data(texts[i], price)}
+            rows.append(row if single else {"id": i, **row})
+        click.echo(json.dumps(rows[0] if single else rows, indent=2))
     else:
-        click.echo(result["prediction_short"])
+        for i in ordered:
+            r = results.get(i, {"error": "no result returned"})
+            if "error" in r:
+                click.echo(f"{i}: error: {r['error']}", err=True)
+            elif single:
+                click.echo(r["prediction_short"])
+            else:
+                click.echo(f"{i}: {r['prediction_short']}")
+
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
