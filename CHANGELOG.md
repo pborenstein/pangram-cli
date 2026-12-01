@@ -7,21 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed (breaking)
+## [0.3.0] - 2026-11-30
 
-- Rewritten for Pangram 4 and `pangram-sdk` 1.2.0
-- Positional arguments are now file paths; text comes from stdin (`-` or no arguments). Text can no longer be passed as an argument.
-- `--json` `x-pb-data` replaces `credit_cost` with `billable_blocks` and `estimated_cost_usd`; `words_total` is now a whitespace word count of the submitted text
-- Errors go to stderr; exit status is 1 if any input fails
+### Changed
+
+- **BREAKING**: Positional arguments are now file paths; text comes from stdin (`-` or no arguments). Text can no longer be passed as an argument. ([6a4abcc](https://github.com/pborenstein/pangram-cli/commit/6a4abcc))
+- **BREAKING**: `--json` `x-pb-data` replaces `credit_cost` with `billable_blocks` and `estimated_cost_usd`; `words_total` is now a whitespace word count of the submitted text, matching how Pangram bills ([6a4abcc](https://github.com/pborenstein/pangram-cli/commit/6a4abcc))
+- Rewritten for Pangram 4 and `pangram-sdk` 1.2.0 (now required) ([6a4abcc](https://github.com/pborenstein/pangram-cli/commit/6a4abcc))
+- Errors go to stderr; exit status is 1 if any input fails ([6a4abcc](https://github.com/pborenstein/pangram-cli/commit/6a4abcc))
 
 ### Added
 
-- `--model` (default `pangram-4`); the model is always passed explicitly
-- Multiple files are submitted as one bulk job (20% cheaper), with an idempotency key so retries are not billed twice. `--json` gives an array with `id` per file.
-- `-s` / `--strip-frontmatter` removes a leading YAML frontmatter block
-- `CLAUDE.md` with project facts and the `--json` output contract
-- `-n` / `--dry-run`: words, billable blocks, and estimated cost per input (and a bulk total) without calling the API or needing a key; `--json` gives the same shapes with only `x-pb-data`
-- `--usage [--month YYYY-MM]` and `--balance`: free account queries; with `--json` they print the SDK response (`month`, `total_requests`, `total_cost_usd` / `purchased_balance_usd`, `subscription_included_balance_usd`, `available_balance_usd`). Additive; classification output is unchanged.
+- `--model` (default `pangram-4`); the model is always passed explicitly ([6a4abcc](https://github.com/pborenstein/pangram-cli/commit/6a4abcc))
+- Multiple files are submitted as one bulk job (20% cheaper), with an idempotency key so retries are not billed twice. `--json` gives an array with `id` per file. ([6a4abcc](https://github.com/pborenstein/pangram-cli/commit/6a4abcc))
+- `-s` / `--strip-frontmatter` removes a leading YAML frontmatter block ([6a4abcc](https://github.com/pborenstein/pangram-cli/commit/6a4abcc))
+- `--usage [--month YYYY-MM]` and `--balance`: free account queries; with `--json` they print the SDK response unchanged ([9355d72](https://github.com/pborenstein/pangram-cli/commit/9355d72))
+- `-n` / `--dry-run`: words, billable blocks, and estimated cost per input (and a bulk total) without calling the API or needing a key ([82d7ef8](https://github.com/pborenstein/pangram-cli/commit/82d7ef8))
+- `CLAUDE.md` with project facts and the output contract for [tlapoatl](https://github.com/pborenstein/tlapoatl) ([3ab796a](https://github.com/pborenstein/pangram-cli/commit/3ab796a))
 
 ## [0.2.0] - 2026-06-17
 
@@ -42,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - stdin support — pipe text directly ([5df9b30](https://github.com/pborenstein/pangram-cli/commit/5df9b30))
 - `.env` file support via python-dotenv ([e6b37c9](https://github.com/pborenstein/pangram-cli/commit/e6b37c9))
 
+[0.3.0]: https://github.com/pborenstein/pangram-cli/releases/tag/v0.3.0
 [0.2.0]: https://github.com/pborenstein/pangram-cli/releases/tag/v0.2.0
 [0.1.0]: https://github.com/pborenstein/pangram-cli/releases/tag/v0.1.0
-[Unreleased]: https://github.com/pborenstein/pangram-cli/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/pborenstein/pangram-cli/compare/v0.3.0...HEAD
