@@ -93,6 +93,38 @@ def run_bulk(client: Pangram, model: str, items: list[dict[str, str]]) -> dict[s
     return out
 
 
+def require_api_key() -> None:
+    if not os.environ.get("PANGRAM_API_KEY"):
+        click.echo(
+            "Error: PANGRAM_API_KEY is not set. Add it to .env or set it in your environment.",
+            err=True,
+        )
+        sys.exit(1)
+
+
+def show_account(usage: bool, balance: bool, month: str | None, output_json: bool) -> None:
+    """Print usage or balance. Both are free account queries, no billable call."""
+    require_api_key()
+    try:
+        client = Pangram()
+        if usage:
+            u = client.get_usage(month)
+            text = f"{u['month']} (UTC): {u['total_requests']} requests, ${float(u['total_cost_usd']):.2f}"
+            data: dict[str, Any] = dict(u)
+        else:
+            b = client.get_balance()
+            text = (
+                f"${float(b['available_balance_usd']):.2f} available "
+                f"(${float(b['purchased_balance_usd']):.2f} purchased, "
+                f"${float(b['subscription_included_balance_usd']):.2f} subscription)"
+            )
+            data = dict(b)
+    except (ValueError, TimeoutError, requests.RequestException) as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+    click.echo(json.dumps(data, indent=2) if output_json else text)
+
+
 @click.command()
 @click.version_option(version=__version__, prog_name="pangram")
 @click.option("--json", "output_json", is_flag=True, help="Output full JSON response.")
@@ -108,17 +140,40 @@ def run_bulk(client: Pangram, model: str, items: list[dict[str, str]]) -> dict[s
     show_default=True,
     help="Detection model selector (see your key's models with the SDK's list_models()).",
 )
+@click.option("--usage", is_flag=True, help="Show this key's usage for a UTC month (free).")
+@click.option(
+    "--month", metavar="YYYY-MM", help="Month for --usage (default: current UTC month)."
+)
+@click.option("--balance", is_flag=True, help="Show the account's credit balance (free).")
 @click.argument(
     "files", nargs=-1, type=click.Path(exists=True, dir_okay=False, allow_dash=True)
 )
 def main(
-    files: tuple[str, ...], output_json: bool, strip_frontmatter: bool, model: str
+    files: tuple[str, ...],
+    output_json: bool,
+    strip_frontmatter: bool,
+    model: str,
+    usage: bool,
+    month: str | None,
+    balance: bool,
 ) -> None:
     """Detect AI-generated text using the Pangram Labs API.
 
     FILES are text files to classify. With no FILES, or '-', read from stdin.
     Multiple files are submitted as a single bulk job.
+
+    --usage and --balance query the account instead and read no input.
     """
+    if month and not usage:
+        raise click.UsageError("--month requires --usage.")
+    if usage or balance:
+        if usage and balance:
+            raise click.UsageError("--usage and --balance cannot be combined.")
+        if files:
+            raise click.UsageError("--usage and --balance take no FILES.")
+        show_account(usage, balance, month, output_json)
+        return
+
     inputs = read_inputs(files)
     if strip_frontmatter:
         inputs = [(i, strip_fm(text)) for i, text in inputs]
@@ -129,12 +184,7 @@ def main(
         click.echo(main.get_help(click.Context(main)))
         sys.exit(0)
 
-    if not os.environ.get("PANGRAM_API_KEY"):
-        click.echo(
-            "Error: PANGRAM_API_KEY is not set. Add it to .env or set it in your environment.",
-            err=True,
-        )
-        sys.exit(1)
+    require_api_key()
 
     results: dict[str, Result] = {i: {"error": "empty input"} for i in empty}
     texts = dict(inputs)

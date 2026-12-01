@@ -35,6 +35,9 @@ as one bulk job, with each file's path as its item id.
 |------|-------------|
 | `--model NAME` | Detection model selector (default `pangram-4`, which tracks the latest 4.x) |
 | `-s`, `--strip-frontmatter` | Remove a leading YAML frontmatter block before classifying |
+| `--usage` | Show this key's request count and cost for a UTC month (free, reads no input) |
+| `--month YYYY-MM` | Month for `--usage` (default: current UTC month) |
+| `--balance` | Show the account's credit balance in USD (free, reads no input) |
 | `--json` | Output full JSON response (scores, windows, humanizer scores) |
 | `--version` | Show version and exit |
 | `--help` | Show help and exit |
@@ -58,6 +61,28 @@ Each result also carries an `x-pb-data` object computed by this CLI:
 | `words_total` | Whitespace-separated words in the text as submitted (after `-s`) |
 | `billable_blocks` | Started 100-word blocks, minimum 1 |
 | `estimated_cost_usd` | `billable_blocks` x $0.05 for a single input, x $0.04 per block in a bulk job (rates measured 2026-11-30) |
+
+### Account queries
+
+`--usage` and `--balance` make no billable call and refuse FILES. They can't
+be combined with each other.
+
+```
+$ pangram --usage
+2026-12 (UTC): 8 requests, $3.46
+$ pangram --balance
+$48.69 available ($42.15 purchased, $6.54 subscription)
+```
+
+With `--json` they print the SDK response unchanged:
+
+```json
+{"month": "2026-12", "total_requests": 8, "total_cost_usd": "3.460000"}
+{"purchased_balance_usd": "42.15000", "subscription_included_balance_usd": "6.54000", "available_balance_usd": "48.69000"}
+```
+
+Amounts are decimal strings. To measure what a call cost, compare
+`total_cost_usd` before and after; the totals update within seconds.
 
 ## API Key
 

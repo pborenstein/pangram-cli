@@ -99,6 +99,13 @@ Stable facts that sessions need. Current work state lives in
   - Exit status is 0 if every input succeeded and 1 if any input failed
     or the API call errored.
   - Errors go to stderr; stdout carries only results.
+  - `--usage [--month YYYY-MM]` and `--balance` are free account queries
+    that read no input. With `--json` they print the SDK's AccountUsage
+    (`month`, `total_requests`, `total_cost_usd`) or AccountBalance
+    (`purchased_balance_usd`, `subscription_included_balance_usd`,
+    `available_balance_usd`) unchanged. Amounts are decimal strings.
+    Exit status and stderr behave as for classification; combining
+    them with FILES or each other is a usage error (exit 2).
   - Any change to these shapes needs a CHANGELOG entry marked breaking
     and a note to tlapoatl.
 - **`x-pb-data`** (DEC-003): fields this CLI computes go in this one

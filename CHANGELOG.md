@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Multiple files are submitted as one bulk job (20% cheaper), with an idempotency key so retries are not billed twice. `--json` gives an array with `id` per file.
 - `-s` / `--strip-frontmatter` removes a leading YAML frontmatter block
 - `CLAUDE.md` with project facts and the `--json` output contract
+- `--usage [--month YYYY-MM]` and `--balance`: free account queries; with `--json` they print the SDK response (`month`, `total_requests`, `total_cost_usd` / `purchased_balance_usd`, `subscription_included_balance_usd`, `available_balance_usd`). Additive; classification output is unchanged.
 
 ## [0.2.0] - 2026-06-17
 

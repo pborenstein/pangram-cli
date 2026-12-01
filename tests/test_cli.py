@@ -183,3 +183,60 @@ def test_frontmatter_only_file_is_empty(client: MagicMock, tmp_path: Path) -> No
     assert result.exit_code == 1
     assert "empty input" in result.stderr
     client.predict.assert_not_called()
+
+
+USAGE = {"month": "2026-12", "total_requests": 4, "total_cost_usd": "1.760000"}
+BALANCE = {
+    "purchased_balance_usd": "42.15000",
+    "subscription_included_balance_usd": "10.00000",
+    "available_balance_usd": "52.15000",
+}
+
+
+def test_usage_plain(client: MagicMock) -> None:
+    client.get_usage.return_value = USAGE
+    result = CliRunner().invoke(main, ["--usage"])
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "2026-12 (UTC): 4 requests, $1.76"
+    client.get_usage.assert_called_once_with(None)
+    client.predict.assert_not_called()
+
+
+def test_usage_json_with_month(client: MagicMock) -> None:
+    client.get_usage.return_value = {**USAGE, "month": "2026-06"}
+    result = CliRunner().invoke(main, ["--usage", "--month", "2026-06", "--json"])
+    assert json.loads(result.stdout) == {**USAGE, "month": "2026-06"}
+    client.get_usage.assert_called_once_with("2026-06")
+
+
+def test_balance_plain_and_json(client: MagicMock) -> None:
+    client.get_balance.return_value = BALANCE
+    plain = CliRunner().invoke(main, ["--balance"])
+    assert plain.stdout.strip() == "$52.15 available ($42.15 purchased, $10.00 subscription)"
+    as_json = CliRunner().invoke(main, ["--balance", "--json"])
+    assert json.loads(as_json.stdout) == BALANCE
+
+
+def test_account_flags_do_not_read_stdin(client: MagicMock) -> None:
+    client.get_usage.return_value = USAGE
+    result = CliRunner().invoke(main, ["--usage"], input="some text")
+    assert result.exit_code == 0
+    client.predict.assert_not_called()
+    client.submit_bulk.assert_not_called()
+
+
+def test_account_flags_reject_files_and_each_other(client: MagicMock, tmp_path: Path) -> None:
+    f = write(tmp_path, "a.md", "text")
+    assert CliRunner().invoke(main, ["--usage", f]).exit_code == 2
+    assert CliRunner().invoke(main, ["--usage", "--balance"]).exit_code == 2
+    assert CliRunner().invoke(main, ["--month", "2026-06"]).exit_code == 2
+    client.get_usage.assert_not_called()
+
+
+def test_account_error_is_clean(client: MagicMock) -> None:
+    client.get_balance.side_effect = ValueError("Pangram API error 401")
+    result = CliRunner().invoke(main, ["--balance"])
+    assert result.exit_code == 1
+    assert "401" in result.stderr
+    assert result.stdout == ""
+
