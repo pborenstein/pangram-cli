@@ -18,3 +18,21 @@
 **Decisions**: DEC-004 through DEC-008
 
 **Files**: `pangram_cli/cli.py`, `tests/test_cli.py`, `README.md`, `CHANGELOG.md`, `pyproject.toml`, `CLAUDE.md`
+
+## Entry 6: --usage and --balance for tlapoatl (2026-11-30)
+
+**What**: Added `--usage [--month YYYY-MM]` and `--balance` flags, free account queries, with plain and `--json` output.
+
+**Why**: The tlapoatl session (at Philip's request) needed to confirm actual billed cost after its first live call, without importing the SDK.
+
+**How**:
+
+- Flags, not subcommands; usage error on FILES or both flags together
+- `--json` prints the SDK response unchanged (decimal strings)
+- Live check: usage went from $1.76 / 4 requests to $3.46 / 8 requests during tlapoatl's work. Its one 2,323-word call should be $1.20, so 3 more requests came from elsewhere; monthly totals can't attribute them.
+- Output contract in CLAUDE.md extended (Philip approved)
+
+**Decisions**: DEC-009
+
+**Files**: `pangram_cli/cli.py`, `tests/test_cli.py`, `README.md`, `CHANGELOG.md`, `CLAUDE.md`, commit `9355d72`
+

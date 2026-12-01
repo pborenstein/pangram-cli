@@ -114,3 +114,17 @@ Architectural decisions for pangram-cli. Search with `grep -i "keyword" docs/DEC
 
 **Consequences**: Callers that hash the body themselves (tlapoatl, its DEC-005) should strip before piping rather than rely on `-s`, so hashed and classified text match.
 
+---
+
+### DEC-009: Account queries are flags, not subcommands (2026-11-30)
+
+**Status**: Active
+
+**Context**: tlapoatl needs to confirm actual billed cost by comparing `get_usage()` before and after a call. It treats pangram-cli as a black box and must not import the SDK, so the query belongs here.
+
+**Decision**: `--usage [--month YYYY-MM]` and `--balance` flags. They read no input, refuse FILES and each other (usage error, exit 2), and with `--json` print the SDK's AccountUsage / AccountBalance unchanged. API errors exit 1 with stderr, as for classification.
+
+**Alternatives considered**: Subcommands (`pangram usage`): would collide with a positional file named `usage` and change the argument interface that is part of the contract. A group with a default command: more structure than two queries need.
+
+**Consequences**: Additive change to the output contract (CLAUDE.md). Amounts stay decimal strings, so callers parse them with Decimal.
+
