@@ -7,7 +7,8 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 | Phase | Name | Status |
 |-------|------|--------|
 | 0 | MVP | Complete |
-| 1 | Pangram 4 rewrite + bulk | In progress |
+| 1 | Pangram 4 rewrite + bulk | Complete |
+| 2 | Direct API client + `pangram api` | Planned |
 
 ## Phase 0: MVP (Complete)
 
@@ -40,7 +41,7 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 
 ---
 
-## Phase 1: Pangram 4 rewrite + bulk (In progress)
+## Phase 1: Pangram 4 rewrite + bulk (Complete)
 
 **Goal**: Rewrite for Pangram 4 / `pangram-sdk` 1.2.0, add multi-file bulk support, and settle the `--json` contract that tlapoatl depends on.
 
@@ -58,9 +59,8 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 - [x] CLAUDE.md with project facts and output contract
 - [x] `--usage` / `--balance` free account queries for tlapoatl (DEC-009)
 - [x] `-n` / `--dry-run` cost estimate without an API call (DEC-010)
-- [ ] Cut v0.3.0 (breaking: argument and `x-pb-data` changes)
-- [ ] Split bulk jobs over 1,000 billable blocks (API returns 413)
-- [ ] Consider a stdin multi-input mode (JSON lines with `id` and `text`) so tlapoatl can use bulk without temp files or `-s`
+- [x] Cut v0.3.0 (breaking: argument and `x-pb-data` changes)
+- Moved to Phase 2: bulk splitting over 1,000 blocks; stdin multi-input mode
 
 ### Notes
 
@@ -69,3 +69,92 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 - Bulk: `submit_bulk(items, model, idempotency_key)`, `wait_for_bulk`, `get_bulk_results` (`items` with `result`, plus `failed_items`). Results kept 48 hours.
 - Models on this key: `default`, `pangram-4`, `pangram-4.1`. Server also lists `pangram-3`, `pangram-4.1-d`, `pangram-nano-1.7b` (403 here).
 - Pricing: $0.05 per started 100 words, bulk $0.04 (verified 2026-11-30). Pangram 3 was $0.05 per 1,000 words.
+
+---
+
+## Phase 2: Direct API client + `pangram api` (Planned)
+
+**Goal**: Replace `pangram-sdk` with a small HTTP client of our own, add a `pangram api` command modeled on [`gh api`](https://cli.github.com/manual/gh_api), and keep every existing behavior in the tlapoatl contract unchanged.
+
+**Why**: The SDK and the [REST API](https://docs.pangram.com/api-reference/) no longer match closely (compared 2026-12-01). The SDK hides the text `task_id` (`predict()` submits and polls in one call, so a retry bills again), reports nearly every failure as `ValueError`, and adds deprecation handling that the API does not need. "Thin wrapper over pangram-sdk" made sense when the two were close; it no longer does.
+
+**Constraint**: What tlapoatl sees (`--json` shapes, exit status, stdin, `-n`, `--usage`, `--balance`) does not change. The existing test assertions must pass unchanged against the new client. The SDK's `predict()` returns the `GET /task/{id}` body unchanged and `get_bulk_results()` concatenates the `/results` pages (checked in SDK 1.2.0 source), so raw responses already have the shapes we emit.
+
+### Design
+
+**Command shape**
+
+| Invocation | Meaning |
+|---|---|
+| `pangram [FILES]` | Classify, as now |
+| `pangram api <path> [flags]` | Raw API request |
+| `pangram ./api` | Classify a file named `api` |
+
+`api` becomes a reserved first argument (amends DEC-009, which rejected subcommands because of this collision). Dispatch on `argv[1] == "api"` before Click parses, rather than turning `main` into a group, so the classification command's help and options stay as they are.
+
+**`pangram api` flags** (borrowed from `gh api`)
+
+| Flag | Behavior |
+|---|---|
+| `<path>` | The API path as documented (`/models`, `/task/ID`, `/bulk/ID/results?offset=100`); leading `/` optional. A full `https://` URL on a Pangram host is accepted as is. |
+| `--host text\|image\|video\|file\|plagiarism` | Choose the host for a bare path. Default `text`. |
+| `-X, --method` | Default GET, or POST when any field or `--input` is given |
+| `-f key=value` | String field |
+| `-F key=value` | Typed field: `true`/`false`/`null`/numbers, `@file` reads a file, `@-` reads stdin |
+| `--input FILE\|-` | Raw JSON body |
+| `-H 'Name: value'` | Extra header, such as `Idempotency-Key` |
+| `-i, --include` | Print status line and response headers to stderr |
+| `-n, --dry-run` | Print the method, URL, headers (key redacted), and body without sending |
+
+The command stays as close to the real API as possible: one invocation is one HTTP request, and the response body is printed as the server sent it (pretty-printed JSON, no `x-pb-data`, no merged pages, no polling). Image and video endpoints get no special handling beyond `--host`. Errors go to stderr, exit 1 on HTTP status >= 400. No `--jq`; pipe to `jq`.
+
+**Billing guard**: The billable endpoints (`POST /task`, `POST /bulk`, image and video task creation, file upload, plagiarism) refuse to run unless `--yes` is passed. On a TTY they show the `pb_data` estimate (text endpoints) and ask instead. GETs and the account endpoints never ask. This keeps "nothing runs one by accident" true for the raw command.
+
+**Client module** (`pangram_cli/client.py`): `requests` session with the hosts, `x-api-key` header, timeouts, and 429 `Retry-After` (classification path only; `pangram api` sends exactly one request and reports the 429). Raises one `ApiError(status, body, url)`. It does not validate response shapes beyond what the classification path reads.
+
+### Tasks
+
+**2a. Verify before building** (free unless noted)
+
+- [ ] Record the response shapes the current CLI relies on from the SDK source and the API docs, as test fixtures
+- [ ] Find out whether the server honors `Idempotency-Key` on `POST /bulk` (not in the API docs, only in the SDK). The cheapest test is a one-word, one-item bulk job sent twice with the same key, checking `/usage` between calls: $0.04 if honored, $0.08 if not. **Billable: ask first.**
+- [ ] Find out whether `POST /task` accepts an `Idempotency-Key` (same test with `predict`, $0.05-0.10). **Billable: ask first.**
+
+**2b. Client**
+
+- [ ] `client.py` with `ApiError`, hosts, auth, 429 handling; tests with `responses` (new dev dependency)
+- [ ] DEC-011: call the REST API directly instead of through `pangram-sdk`; update CLAUDE.md principles and the SDK-error facts
+
+**2c. `pangram api`**
+
+- [ ] Dispatch on `argv[1] == "api"`; DEC-012 (reserved `api` word, amends DEC-009)
+- [ ] Path/host resolution, `-X`, `-f`, `-F`, `--input`, `-H`, `-i`
+- [ ] Billing guard with `--yes`; DEC-013
+- [ ] `--dry-run`
+
+**2d. Port classification**
+
+- [ ] Rewrite tests to mock HTTP instead of patching `pangram_cli.cli.Pangram`, keeping every assertion
+- [ ] Single input: `POST /task` + poll; on timeout, print the `task_id` to stderr so `pangram api task/ID` can fetch the result without paying again
+- [ ] Bulk: `POST /bulk` with the existing idempotency key, poll, page through results
+- [ ] `--usage`, `--balance`, `list_models` over the client
+- [ ] Specific error messages from status: 401 bad key, 402 out of credit, 403 model not enabled, 413 too large, 422 bad request
+- [ ] Remove `pangram-sdk` from dependencies
+
+**2e. Use what the API allows**
+
+- [ ] Split bulk jobs over 1,000 billable blocks into several requests, merge results in input order; the output contract does not change
+- [ ] Stdin multi-input (JSON lines `id`/`text`) behind a flag, if tlapoatl wants it
+
+**2f. Release**
+
+- [ ] README: `pangram api` section with examples
+- [ ] CHANGELOG: `api` is a new reserved word (a bare file named `api` now needs `./api`); note to tlapoatl
+- [ ] One live check of single and bulk against the new client. **Billable: ask first.**
+- [ ] Cut v0.4.0
+
+### Settled (2026-12-01)
+
+- No special handling for image and video; they are reached with `--host` like any other path.
+- No `x-pb-data` in `pangram api` output.
+- No `--wait` or `--paginate`: polling and paging are done by repeating requests, as with the real API.

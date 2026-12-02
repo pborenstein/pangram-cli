@@ -118,7 +118,7 @@ Architectural decisions for pangram-cli. Search with `grep -i "keyword" docs/DEC
 
 ### DEC-009: Account queries are flags, not subcommands (2026-11-30)
 
-**Status**: Active
+**Status**: Active; amended by DEC-012 (2026-12-01)
 
 **Context**: tlapoatl needs to confirm actual billed cost by comparing `get_usage()` before and after a call. It treats pangram-cli as a black box and must not import the SDK, so the query belongs here.
 
@@ -142,3 +142,44 @@ Architectural decisions for pangram-cli. Search with `grep -i "keyword" docs/DEC
 
 **Consequences**: The dry-run estimate matched the measured $1.56 bulk charge exactly. tlapoatl can use `pangram -n --json` for its own dry-run mode.
 
+---
+
+### DEC-011: Call the REST API directly, not through pangram-sdk (2026-12-01)
+
+**Status**: Active
+
+**Context**: The CLI was a thin wrapper over `pangram-sdk` because the SDK once mapped closely onto the API. By SDK 1.2.0 it no longer does: `predict()` submits and polls in one call and keeps the text `task_id` private (a retry bills again), nearly every failure is a `ValueError` (the missing-key check reads the environment for this reason), and model selection carries deprecation handling the API does not need. The SDK's `predict()` and `get_bulk_results()` return the API's JSON unchanged, so dropping the SDK does not change output shapes.
+
+**Decision**: Replace the SDK with `pangram_cli/client.py`, a `requests`-based client that raises one `ApiError(status, body, url)`. Classification keeps its `--json` shapes, exit status, and stdin behavior.
+
+**Alternatives considered**: Keep the SDK and call its private `_submit_prediction_task` / `_poll_prediction_task` (fragile across releases); keep the SDK for classification and use raw HTTP only for `pangram api` (two clients to maintain).
+
+**Consequences**: Supersedes the "thin wrapper over pangram-sdk" principle in CLAUDE.md. We track API changes ourselves, including 429 handling and polling. Tests mock HTTP instead of patching `Pangram`.
+
+---
+
+### DEC-012: `api` is a reserved first argument (2026-12-01)
+
+**Status**: Active
+
+**Context**: A `gh api`-style raw command needs a name. DEC-009 rejected subcommands because a word like `usage` collides with a file argument of that name.
+
+**Decision**: `pangram api ...` is dispatched on `argv[1] == "api"` before Click parses, so the classification command's options and help stay as they are. A file named `api` is classified with `pangram ./api`. `--usage` and `--balance` stay flags.
+
+**Alternatives considered**: A Click group with a default command (changes help and parsing of the existing command); a separate `pangram-api` executable (a second entry point to install and document).
+
+**Consequences**: Small breaking change for a bare file named `api`; CHANGELOG entry and note to tlapoatl. `pangram api` mirrors the real API: one invocation is one request, the body is printed as sent, with no `x-pb-data`, polling, paging, or 429 retry. Image and video get no special handling beyond `--host`.
+
+---
+
+### DEC-013: Billable `pangram api` requests need `--yes` (2026-12-01)
+
+**Status**: Active
+
+**Context**: Every live inference call costs money, and the project rule is that nothing runs one by accident. A raw request command makes an accidental `POST /task` one typo away.
+
+**Decision**: Requests to billable endpoints (`POST /task`, `POST /bulk`, image and video task creation, file upload, plagiarism) refuse to send without `--yes`. On a TTY they show the estimate for text endpoints and ask instead. GETs and account endpoints never ask. The guard changes neither the request nor the response.
+
+**Alternatives considered**: No guard, as in `gh api` (conflicts with the cost rule); an environment variable to disable it (easy to leave set).
+
+**Consequences**: Scripts that create tasks through `pangram api` must pass `--yes`. Classification (`pangram FILES`) is unchanged and has no prompt.
