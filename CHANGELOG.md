@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING**: `api` is a reserved first argument. A file named `api` is classified with `pangram ./api`. ([b76c423](https://github.com/pborenstein/pangram-cli/commit/b76c423))
+- Calls the Pangram REST API directly; `pangram-sdk` is no longer a dependency. Output, exit status, and stdin behavior are unchanged. Errors now name the HTTP status. ([b76c423](https://github.com/pborenstein/pangram-cli/commit/b76c423))
+- **BREAKING** (exit status): Bulk sets over 1,000 billable blocks are split into several requests instead of failing, so `--dry-run` on such a set now exits 0 and shows `(bulk in N requests)`. A single input over 1,000 blocks in a bulk set is reported as an error. ([b76c423](https://github.com/pborenstein/pangram-cli/commit/b76c423))
+- A single-input timeout names the `task_id` so the result can be fetched without paying again. ([b76c423](https://github.com/pborenstein/pangram-cli/commit/b76c423))
+
+### Added
+
+- `pangram api`: send one raw request to the Pangram API, modeled on `gh api`. Billable endpoints need `--yes`. ([b76c423](https://github.com/pborenstein/pangram-cli/commit/b76c423))
+
 ## [0.3.0] - 2026-11-30
 
 ### Changed

@@ -15,3 +15,22 @@
 **Decisions**: DEC-011, DEC-012, DEC-013
 
 **Files**: `docs/IMPLEMENTATION.md`, `docs/DECISIONS.md`
+
+## Entry 9: Client, `pangram api`, bulk splitting (2026-12-01)
+
+**What**: Built Phase 2 2b-2e: `pangram_cli/client.py` replaces `pangram-sdk`, `pangram api` sends raw requests, and bulk sets over 1,000 blocks are split.
+
+**Why**: Carry out DEC-011/012/013 on branch `api-rewrite`.
+
+**How**:
+
+- `Client` keeps the SDK's method names (`predict`, `submit_bulk`, `wait_for_bulk`, `get_bulk_results`, `get_usage`, `get_balance`), so the CLI tests changed only their patch target and two `side_effect` exception types
+- `api` dispatch: `click.Command` subclass overriding `main`, so `CliRunner` tests and the console script both work
+- Fields default the method to POST, as in `gh api`; `-i` prints headers on stdout, as in `gh api`
+- Free live check: account reads, 404 task, 422 bad model; usage stayed at 24 requests / $13.04
+- The 422 catalog now lists `pangram-4.1-nano`; `pangram-nano-1.7b` is gone
+- `--dry-run` on a set over 1,000 blocks now exits 0 (marked breaking in CHANGELOG)
+
+**Decisions**: DEC-011, DEC-012, DEC-013
+
+**Files**: `pangram_cli/{client,api,pricing,cli}.py`, `tests/test_{client,api,cli}.py`, commit `b76c423`

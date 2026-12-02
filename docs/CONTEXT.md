@@ -2,24 +2,23 @@
 phase: 2
 phase_name: Direct API client + pangram api
 updated: 2026-12-01
-last_commit: b816e3d
-last_entry: phase-2, entry 8
+last_commit: b76c423
+last_entry: phase-2, entry 9
 ---
 
 ## Current Focus
 
-On branch `api-rewrite`: replacing `pangram-sdk` with our own HTTP client and adding `pangram api`, a `gh api`-style raw request command. The tlapoatl contract does not change. Plan in `docs/IMPLEMENTATION.md` Phase 2.
+On branch `api-rewrite`: replacing `pangram-sdk` with our own HTTP client and adding `pangram api`, a `gh api`-style raw request command. Code is done and tested; output shapes are unchanged, with two breaking changes (reserved `api`, dry-run exit on split sets). Plan in `docs/IMPLEMENTATION.md` Phase 2.
 
 ## Active Tasks
 
-- [x] Compare API reference with SDK 1.2.0; write Phase 2 plan
-- [x] DEC-011 (direct API), DEC-012 (`api` reserved word), DEC-013 (`--yes` billing guard)
-- [ ] 2a: record response fixtures; idempotency tests are billable (ask first)
-- [ ] 2b: `pangram_cli/client.py` with `ApiError`
-- [ ] 2c: `pangram api` command
-- [ ] 2d: port classification, drop `pangram-sdk`
-- [ ] 2e: bulk splitting over 1,000 blocks
-- [ ] 2f: docs and v0.4.0
+- [x] Plan, DEC-011/012/013
+- [x] 2b client, 2c `pangram api`, 2d port + drop SDK, 2e bulk splitting (b76c423)
+- [x] README, CHANGELOG, CLAUDE.md
+- [ ] Idempotency-Key tests on `/bulk` and `/task` (billable, ask first)
+- [ ] Live single + bulk check on the new client (billable, ask first)
+- [ ] Note to tlapoatl: `api` reserved word; dry-run over 1,000 blocks now exits 0
+- [ ] Merge `api-rewrite`, cut v0.4.0
 
 ## Blockers
 
@@ -35,4 +34,4 @@ None.
 
 ## Next Session
 
-Continue Phase 2 at the first unchecked task: 2b client, then 2c `pangram api`.
+Get approval for the billable checks (idempotency, live single + bulk), notify tlapoatl, then merge and release v0.4.0.

@@ -24,7 +24,8 @@ package.
   with tlapoatl; changing them is a breaking change
 - Vault concerns (frontmatter triggers, caching, writing labels back)
   belong in tlapoatl, not here
-- Thin wrapper over `pangram-sdk`; no logic the SDK already provides
+- Calls the REST API directly (DEC-011); `pangram api` mirrors the API:
+  one request per invocation, body printed as sent (DEC-012)
 - Every live API call costs money; nothing runs one by accident
 
 ### Technology Stack
@@ -32,7 +33,7 @@ package.
 - **Language**: Python >=3.11
 - **Package Manager**: uv
 - **CLI**: click
-- **API client**: `pangram-sdk` >=1.2.0
+- **API client**: `requests`, in `pangram_cli/client.py` (no SDK)
 - **Testing**: pytest
 - **Type Checking**: mypy
 - **Linting**: ruff
@@ -70,13 +71,15 @@ Stable facts that sessions need. Current work state lives in
 `docs/CONTEXT.md`, not here.
 
 - **Live API calls cost money.** Confirm with Philip before any call
-  that bills (`predict`, `submit_bulk`). `list_models`, `get_balance`,
-  `get_usage`, and `get_limits` are free, and so are requests the API
-  rejects (403/422).
-- **Measuring cost**: `get_usage()` before and after a call; totals
+  that bills (`POST /task`, `POST /bulk`, image, video, file upload,
+  plagiarism; in `pangram api` these need `--yes`, DEC-013). `/models`,
+  `/balance`, `/usage`, `/limits`, and GETs on tasks and bulk jobs are
+  free, and so are requests the API rejects (403/422; a bad model name
+  re-verified free 2026-12-01).
+- **Measuring cost**: `pangram --usage` before and after a call; totals
   update within seconds. The month is UTC, so after 19:00 EST it is
   already the next month.
-- **Billing** (verified 2026-11-30 against `get_usage()` and
+- **Billing** (verified 2026-11-30 against `/usage` and
   pangram.com/pricing): Pangram 4 bills $0.05 per started 100-word block,
   minimum one block per input; the bulk API is 20% off ($0.04). Words
   are counted by whitespace split of the submitted text. Window
@@ -84,12 +87,13 @@ Stable facts that sessions need. Current work state lives in
 - **Pangram 3** billed $0.05 per started 1,000 words (Max Spero's
   2026-07-29 launch post). It was deprecated 2026-09-30 and returns 403
   on this key.
-- **Models**: always pass `model=` explicitly; omitting it triggers a
-  DeprecationWarning. Default is `pangram-4`, which tracks the latest 4.x
-  (4.1 as of 2026-11-30). This key is enabled for `default`, `pangram-4`,
-  and `pangram-4.1`. The server also knows `pangram-3`, `pangram-4.1-d`,
-  and `pangram-nano-1.7b` (403 here). A bad name returns 422 with the
-  full catalog, which is the cheapest way to see it.
+- **Models**: always send `model` explicitly (the API defaults to
+  `default` when it is omitted). Default here is `pangram-4`, which
+  tracks the latest 4.x (4.1 as of 2026-11-30). This key is enabled for
+  `default`, `pangram-4`, and `pangram-4.1`. As of 2026-12-01 the 422
+  catalog also lists `pangram-4.1-d`, `pangram-4.1-nano`, and
+  `pangram-3` (not enabled here). A bad name returns 422 with the full
+  catalog, which is the cheapest way to see it.
 - **Output contract** (what tlapoatl parses):
   - One input (stdin or one file) gives a single JSON object: the API
     response plus `x-pb-data`.
@@ -101,11 +105,14 @@ Stable facts that sessions need. Current work state lives in
   - Errors go to stderr; stdout carries only results.
   - `--dry-run` (`-n`) makes no API call and needs no key. Its `--json`
     output has the same shapes with only `x-pb-data` (plus `id` for
-    several inputs). Plain output adds a `total:` line for bulk. Empty
-    inputs or a bulk job over 1,000 blocks exit 1.
+    several inputs). Plain output adds a `total:` line for bulk, ending
+    `(bulk in N requests)` when the set is split. Empty inputs, or one
+    input over 1,000 blocks in a bulk set, exit 1.
+  - Bulk sets over 1,000 billable blocks are split into several
+    requests; the output shapes do not change.
   - `--usage [--month YYYY-MM]` and `--balance` are free account queries
-    that read no input. With `--json` they print the SDK's AccountUsage
-    (`month`, `total_requests`, `total_cost_usd`) or AccountBalance
+    that read no input. With `--json` they print the API's usage body
+    (`month`, `total_requests`, `total_cost_usd`) or balance body
     (`purchased_balance_usd`, `subscription_included_balance_usd`,
     `available_balance_usd`) unchanged. Amounts are decimal strings.
     Exit status and stderr behave as for classification; combining
@@ -115,20 +122,25 @@ Stable facts that sessions need. Current work state lives in
 - **`x-pb-data`** (DEC-003): fields this CLI computes go in this one
   key in `--json` output, never at the top level. Currently
   `words_total`, `billable_blocks`, and `estimated_cost_usd`.
-- **SDK errors** are mostly `ValueError` (API errors, bad args), plus
-  `TimeoutError` and `requests.RequestException`. The missing-key check
-  reads `PANGRAM_API_KEY` directly, because a caught `ValueError` can't
-  be told apart from an API error.
+- **Errors**: `client.py` raises `ApiError` (has `.status`, `.body`) for
+  HTTP >= 400 and `PangramError` (its base) for failed tasks and a
+  missing key; also `TimeoutError` and `requests.RequestException`.
+  `cli.ERRORS` is that tuple.
+- **`Idempotency-Key`** on `POST /bulk` comes from the SDK's docs, not
+  the API reference: unverified whether the server honors it.
 - **`.env` loading**: `load_dotenv()` fails with an AssertionError in
   scripts piped through stdin (`python - <<EOF`). Use
   `load_dotenv(".env")` there.
-- **Tests** patch `pangram_cli.cli.Pangram` and never touch the network.
+- **Tests** never touch the network. CLI tests patch
+  `pangram_cli.cli.Client`; client and `api` tests mock HTTP with
+  `responses`.
   A test that needs `PANGRAM_API_KEY` unset must also patch
   `pangram_cli.cli.load_dotenv`. Under Click 8.2, `CliRunner` keeps
   stderr separate (`result.stderr`), and `mix_stderr` no longer exists.
-- **Vendor docs**: https://docs.pangram.com (index at `/llms.txt`), SDK
-  source at https://github.com/pangramlabs/pangram-sdk. The docs site
-  has no changelog; use the repo's GitHub releases.
+- **Vendor docs**: https://docs.pangram.com (index at `/llms.txt`; API
+  reference at `/api-reference/`). The docs site has no changelog; the
+  SDK repo's GitHub releases (https://github.com/pangramlabs/pangram-sdk)
+  are the nearest record of API changes.
 - **Releases**: bump `pyproject.toml` and `pangram_cli/__version__`
   together, add a CHANGELOG entry, tag `vX.Y.Z`, and publish a GitHub
   release. `uv.lock` is gitignored.
@@ -150,7 +162,7 @@ governs all prose docs:
 
 - Don't make a billable API call without asking
 - Don't estimate cost from window `word_count`
-- Don't call `predict` or `submit_bulk` without `model=`
+- Don't send a task or bulk request without `model`
 - Don't put client-computed fields outside `x-pb-data`
 - Don't add emojis to files
 - Don't use pip or poetry (uv only)
