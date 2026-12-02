@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
 ### Changed
 
 - **BREAKING**: `api` is a reserved first argument. A file named `api` is classified with `pangram ./api`. ([b76c423](https://github.com/pborenstein/pangram-cli/commit/b76c423))
