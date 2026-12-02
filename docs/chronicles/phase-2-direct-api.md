@@ -34,3 +34,21 @@
 **Decisions**: DEC-011, DEC-012, DEC-013
 
 **Files**: `pangram_cli/{client,api,pricing,cli}.py`, `tests/test_{client,api,cli}.py`, commit `b76c423`
+
+## Entry 10: Live checks on the new client (2026-12-02)
+
+**What**: Ran the billable checks Philip approved and sent tlapoatl a note about the two breaking changes.
+
+**Why**: The bulk retry protection depended on an `Idempotency-Key` behavior that only the SDK documented.
+
+**How**:
+
+- `POST /bulk` twice with one key: same `bulk_id`, billed once ($0.04)
+- `POST /task` twice with one key: two task ids, billed twice ($0.10)
+- `pangram a.txt`: $0.05; `pangram a.txt b.txt`: $0.08; both matched `-n`. Running the same bulk set a second time was replayed without a charge, so the CLI's own key works.
+- Total spent: $0.27 (usage $13.04 to $13.31, 24 to 30 requests)
+- Submit responses for `pangram-4` now carry a `notice` that it is served by `pangram-4.1`
+
+**Decisions**: none
+
+**Files**: `CLAUDE.md`, `docs/IMPLEMENTATION.md`

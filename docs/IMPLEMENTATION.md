@@ -117,8 +117,8 @@ The command stays as close to the real API as possible: one invocation is one HT
 **2a. Verify before building** (free unless noted)
 
 - [x] Record the response shapes the current CLI relies on (in `tests/test_client.py` and `tests/test_api.py` mocks)
-- [ ] Find out whether the server honors `Idempotency-Key` on `POST /bulk` (not in the API docs, only in the SDK). The cheapest test is a one-word, one-item bulk job sent twice with the same key, checking `/usage` between calls: $0.04 if honored, $0.08 if not. **Billable: ask first.**
-- [ ] Find out whether `POST /task` accepts an `Idempotency-Key` (same test with `predict`, $0.05-0.10). **Billable: ask first.**
+- [x] Find out whether the server honors `Idempotency-Key` on `POST /bulk` (not in the API docs, only in the SDK). The cheapest test is a one-word, one-item bulk job sent twice with the same key, checking `/usage` between calls: $0.04 if honored, $0.08 if not. **Billable: ask first.** Result 2026-12-02: honored, replay not billed.
+- [x] Find out whether `POST /task` accepts an `Idempotency-Key` (same test with `predict`, $0.05-0.10). **Billable: ask first.**
 
 **2b. Client**
 
@@ -151,9 +151,9 @@ The command stays as close to the real API as possible: one invocation is one HT
 
 - [x] README: `pangram api` section with examples
 - [x] CHANGELOG: `api` reserved word, bulk splitting exit status
-- [ ] Note to tlapoatl about both breaking changes
+- [x] Note to tlapoatl about both breaking changes (2026-12-02)
 - [ ] Multipart uploads (file, video) are unsupported in `pangram api`; add only if needed
-- [ ] One live check of single and bulk against the new client. **Billable: ask first.**
+- [x] One live check of single and bulk against the new client. **Billable: ask first.**
 - [ ] Cut v0.4.0
 
 ### Settled (2026-12-01)

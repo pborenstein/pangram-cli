@@ -126,8 +126,13 @@ Stable facts that sessions need. Current work state lives in
   HTTP >= 400 and `PangramError` (its base) for failed tasks and a
   missing key; also `TimeoutError` and `requests.RequestException`.
   `cli.ERRORS` is that tuple.
-- **`Idempotency-Key`** on `POST /bulk` comes from the SDK's docs, not
-  the API reference: unverified whether the server honors it.
+- **`Idempotency-Key`** (not in the API reference; verified 2026-12-02
+  against `/usage`): `POST /bulk` honors it, and a repeat with the same
+  key returns the original `bulk_id` without billing. `POST /task`
+  ignores it, so a repeat creates a new task and bills again.
+- **`notice`**: submit responses for `pangram-4` carry a `notice` object
+  saying it is served by `pangram-4.1` (seen 2026-12-02). Task results
+  report `version: "4.1"`.
 - **`.env` loading**: `load_dotenv()` fails with an AssertionError in
   scripts piped through stdin (`python - <<EOF`). Use
   `load_dotenv(".env")` there.
