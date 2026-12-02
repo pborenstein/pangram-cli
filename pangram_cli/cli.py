@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import math
 import os
 import sys
 from typing import Any
@@ -10,37 +9,24 @@ from typing import Any
 import click
 import requests
 from dotenv import load_dotenv
-from pangram import Pangram
 
 from . import __version__
+from .client import Client, PangramError
+from .pricing import (
+    BULK_PRICE_PER_BLOCK_USD,
+    MAX_BULK_BLOCKS,
+    PREDICT_PRICE_PER_BLOCK_USD,
+    pb_data,
+)
 
 load_dotenv()
 
 DEFAULT_MODEL = "pangram-4"
 
-# Pangram 4 bills per started 100-word block, minimum one block per input.
-# Words are counted by whitespace split of the submitted text (window word_count
-# runs higher). Rates measured 2026-11-30 against get_usage():
-#   predict: 50 words = $0.05, 250 words = $0.15
-#   bulk:    2428 + 1363 words = 25 + 14 blocks = $1.56
-WORDS_PER_BLOCK = 100
-PREDICT_PRICE_PER_BLOCK_USD = 0.05
-BULK_PRICE_PER_BLOCK_USD = 0.04
-# The bulk API rejects a request over this many billable blocks (HTTP 413).
-MAX_BULK_BLOCKS = 1000
-
 Result = dict[str, Any]
+ERRORS = (PangramError, TimeoutError, requests.RequestException)
 
-
-def pb_data(text: str, price_per_block: float) -> dict[str, Any]:
-    """Client-computed fields for the x-pb-data pocket, from the text as submitted."""
-    words = len(text.split())
-    blocks = max(1, math.ceil(words / WORDS_PER_BLOCK))
-    return {
-        "words_total": words,
-        "billable_blocks": blocks,
-        "estimated_cost_usd": round(blocks * price_per_block, 2),
-    }
+__all__ = ["DEFAULT_MODEL", "main", "pb_data", "strip_fm"]
 
 
 def strip_fm(text: str) -> str:
@@ -73,7 +59,34 @@ def idempotency_key(model: str, items: list[dict[str, str]]) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def run_bulk(client: Pangram, model: str, items: list[dict[str, str]]) -> dict[str, Result]:
+def bulk_chunks(inputs: list[tuple[str, str]]) -> tuple[list[list[tuple[str, str]]], list[str]]:
+    """Pack inputs, in order, into bulk requests of at most MAX_BULK_BLOCKS billable blocks.
+
+    Returns the chunks and the ids of inputs too large for any single request.
+    """
+    chunks: list[list[tuple[str, str]]] = []
+    current: list[tuple[str, str]] = []
+    used = 0
+    oversized: list[str] = []
+    for i, text in inputs:
+        blocks = pb_data(text, BULK_PRICE_PER_BLOCK_USD)["billable_blocks"]
+        if blocks > MAX_BULK_BLOCKS:
+            oversized.append(i)
+            continue
+        if current and used + blocks > MAX_BULK_BLOCKS:
+            chunks.append(current)
+            current, used = [], 0
+        current.append((i, text))
+        used += blocks
+    if current:
+        chunks.append(current)
+    return chunks, oversized
+
+
+OVERSIZED = f"over {MAX_BULK_BLOCKS} billable blocks; too large for a bulk request"
+
+
+def run_bulk(client: Client, model: str, items: list[dict[str, str]]) -> dict[str, Result]:
     """Submit items as one bulk job. Returns id -> result, or id -> {"error": ...}."""
     job = client.submit_bulk(
         items=items, model=model, idempotency_key=idempotency_key(model, items)
@@ -108,7 +121,7 @@ def show_account(usage: bool, balance: bool, month: str | None, output_json: boo
     """Print usage or balance. Both are free account queries, no billable call."""
     require_api_key()
     try:
-        client = Pangram()
+        client = Client()
         if usage:
             u = client.get_usage(month)
             text = f"{u['month']} (UTC): {u['total_requests']} requests, ${float(u['total_cost_usd']):.2f}"
@@ -121,7 +134,7 @@ def show_account(usage: bool, balance: bool, month: str | None, output_json: boo
                 f"${float(b['subscription_included_balance_usd']):.2f} subscription)"
             )
             data = dict(b)
-    except (ValueError, TimeoutError, requests.RequestException) as e:
+    except ERRORS as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
     click.echo(json.dumps(data, indent=2) if output_json else text)
@@ -133,19 +146,21 @@ def show_estimate(
     """Print the x-pb-data estimate for each input without calling the API."""
     bulk = len(texts) > 1
     price = BULK_PRICE_PER_BLOCK_USD if bulk else PREDICT_PRICE_PER_BLOCK_USD
-    est = {i: pb_data(texts[i], price) for i in ordered if i in texts}
+    chunks, oversized = bulk_chunks([(i, texts[i]) for i in ordered if i in texts]) if bulk else ([], [])
+    errors = {i: "empty input" for i in empty} | {i: OVERSIZED for i in oversized}
+    est = {i: pb_data(texts[i], price) for i in ordered if i in texts and i not in errors}
     single = len(ordered) == 1
 
     if output_json:
         rows = [
-            {"error": "empty input"} if i in empty else {"x-pb-data": est[i]} for i in ordered
+            {"error": errors[i]} if i in errors else {"x-pb-data": est[i]} for i in ordered
         ]
         out: Any = rows[0] if single else [{"id": i, **r} for i, r in zip(ordered, rows)]
         click.echo(json.dumps(out, indent=2))
     else:
         for i in ordered:
-            if i in empty:
-                click.echo(f"{i}: error: empty input", err=True)
+            if i in errors:
+                click.echo(f"{i}: error: {errors[i]}", err=True)
                 continue
             d = est[i]
             line = f"{d['words_total']} words, {d['billable_blocks']} blocks, ${d['estimated_cost_usd']:.2f}"
@@ -154,21 +169,30 @@ def show_estimate(
             words = sum(d["words_total"] for d in est.values())
             blocks = sum(d["billable_blocks"] for d in est.values())
             cost = sum(d["estimated_cost_usd"] for d in est.values())
+            requests_note = f" in {len(chunks)} requests" if len(chunks) > 1 else ""
             click.echo(
-                f"total: {len(est)} inputs, {words} words, {blocks} blocks, ${cost:.2f} (bulk)"
+                f"total: {len(est)} inputs, {words} words, {blocks} blocks, ${cost:.2f} "
+                f"(bulk{requests_note})"
             )
 
-    blocks = sum(d["billable_blocks"] for d in est.values())
-    too_big = bulk and blocks > MAX_BULK_BLOCKS
-    if too_big:
-        click.echo(
-            f"Error: {blocks} blocks exceeds the bulk limit of {MAX_BULK_BLOCKS} per request.",
-            err=True,
-        )
-    sys.exit(1 if empty or too_big else 0)
+    sys.exit(1 if errors else 0)
 
 
-@click.command()
+class ClassifyCommand(click.Command):
+    """The classification command, with `api` as a reserved first argument (DEC-012)."""
+
+    def main(  # type: ignore[override]
+        self, args: Any = None, prog_name: str | None = None, **extra: Any
+    ) -> Any:
+        argv = list(sys.argv[1:] if args is None else args)
+        if argv[:1] == ["api"]:
+            from .api import api
+
+            return api.main(argv[1:], prog_name="pangram api", **extra)
+        return super().main(argv, prog_name=prog_name, **extra)
+
+
+@click.command(cls=ClassifyCommand)
 @click.version_option(version=__version__, prog_name="pangram")
 @click.option("--json", "output_json", is_flag=True, help="Output full JSON response.")
 @click.option(
@@ -181,7 +205,7 @@ def show_estimate(
     "--model",
     default=DEFAULT_MODEL,
     show_default=True,
-    help="Detection model selector (see your key's models with the SDK's list_models()).",
+    help="Detection model selector (list your key's models: pangram api /models).",
 )
 @click.option(
     "--dry-run",
@@ -214,6 +238,9 @@ def main(
 
     --dry-run estimates cost without calling the API or needing a key.
     --usage and --balance query the account instead and read no input.
+
+    'pangram api --help' sends raw API requests. To classify a file named
+    'api', write './api'.
     """
     if month and not usage:
         raise click.UsageError("--month requires --usage.")
@@ -247,14 +274,24 @@ def main(
     results: dict[str, Result] = {i: {"error": "empty input"} for i in empty}
     price = PREDICT_PRICE_PER_BLOCK_USD if len(inputs) == 1 else BULK_PRICE_PER_BLOCK_USD
     try:
-        client = Pangram()
+        client = Client()
         if len(inputs) == 1:
             only_id, only_text = inputs[0]
             results[only_id] = dict(client.predict(only_text, model=model))
         elif inputs:
-            items = [{"id": i, "text": text} for i, text in inputs]
-            results.update(run_bulk(client, model, items))
-    except (ValueError, TimeoutError, requests.RequestException) as e:
+            chunks, oversized = bulk_chunks(inputs)
+            results.update({i: {"error": OVERSIZED} for i in oversized})
+            for n, chunk in enumerate(chunks):
+                items = [{"id": i, "text": text} for i, text in chunk]
+                try:
+                    results.update(run_bulk(client, model, items))
+                except ERRORS as e:
+                    if n == 0:
+                        raise
+                    # Keep results already paid for; mark this request's inputs failed.
+                    click.echo(f"Error: bulk request {n + 1} of {len(chunks)}: {e}", err=True)
+                    results.update({i: {"error": str(e)} for i, _ in chunk})
+    except ERRORS as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 

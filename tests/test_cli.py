@@ -8,6 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 from pangram_cli.cli import DEFAULT_MODEL, main, pb_data, strip_fm
+from pangram_cli.client import PangramError
 
 
 @pytest.fixture(autouse=True)
@@ -17,7 +18,7 @@ def api_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def client():
-    with patch("pangram_cli.cli.Pangram") as mock_pangram:
+    with patch("pangram_cli.cli.Client") as mock_pangram:
         yield mock_pangram.return_value
 
 
@@ -149,7 +150,7 @@ def test_empty_file_reported_not_submitted(client: MagicMock, tmp_path: Path) ->
 
 
 def test_api_error_is_clean(client: MagicMock) -> None:
-    client.predict.side_effect = ValueError("Pangram API error 402: insufficient balance")
+    client.predict.side_effect = PangramError("Pangram API error 402: insufficient balance")
     result = CliRunner().invoke(main, input="text")
     assert result.exit_code == 1
     assert "insufficient balance" in result.output
@@ -234,7 +235,7 @@ def test_account_flags_reject_files_and_each_other(client: MagicMock, tmp_path: 
 
 
 def test_account_error_is_clean(client: MagicMock) -> None:
-    client.get_balance.side_effect = ValueError("Pangram API error 401")
+    client.get_balance.side_effect = PangramError("Pangram API error 401")
     result = CliRunner().invoke(main, ["--balance"])
     assert result.exit_code == 1
     assert "401" in result.stderr
@@ -244,7 +245,7 @@ def test_account_error_is_clean(client: MagicMock) -> None:
 def test_dry_run_single_needs_no_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("PANGRAM_API_KEY")
     f = write(tmp_path, "a.md", "---\ntitle: x\n---\n" + " ".join(["w"] * 250))
-    with patch("pangram_cli.cli.Pangram") as mock_pangram, patch("pangram_cli.cli.load_dotenv"):
+    with patch("pangram_cli.cli.Client") as mock_pangram, patch("pangram_cli.cli.load_dotenv"):
         result = CliRunner().invoke(main, ["-n", "-s", f])
     assert result.exit_code == 0
     assert result.stdout.strip() == "250 words, 3 blocks, $0.15"
@@ -276,14 +277,56 @@ def test_dry_run_json(client: MagicMock, tmp_path: Path) -> None:
     assert multi[0]["x-pb-data"]["estimated_cost_usd"] == 0.04
 
 
-def test_dry_run_reports_empty_and_bulk_limit(client: MagicMock, tmp_path: Path) -> None:
+def test_dry_run_splits_over_bulk_limit(client: MagicMock, tmp_path: Path) -> None:
     a = write(tmp_path, "a.md", " ".join(["w"] * 60000))
     b = write(tmp_path, "b.md", " ".join(["w"] * 50000))
     e = write(tmp_path, "e.md", "")
     result = CliRunner().invoke(main, ["-n", a, b, e])
     assert result.exit_code == 1
     assert f"{e}: error: empty input" in result.stderr
-    assert "1100 blocks exceeds the bulk limit of 1000" in result.stderr
+    assert "1100 blocks, $44.00 (bulk in 2 requests)" in result.stdout
+
+
+def test_dry_run_oversized_input(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", "small")
+    big = write(tmp_path, "big.md", " ".join(["w"] * 100001))
+    result = CliRunner().invoke(main, ["-n", "--json", a, big])
+    assert result.exit_code == 1
+    rows = json.loads(result.stdout)
+    assert "too large" in rows[1]["error"]
+    assert rows[0]["x-pb-data"]["billable_blocks"] == 1
+
+
+def test_bulk_split_into_requests(client: MagicMock, tmp_path: Path) -> None:
+    a = write(tmp_path, "a.md", " ".join(["w"] * 60000))
+    b = write(tmp_path, "b.md", " ".join(["w"] * 50000))
+    c = write(tmp_path, "c.md", "tiny")
+    client.submit_bulk.side_effect = [{"bulk_id": "b1"}, {"bulk_id": "b2"}]
+    client.get_bulk_results.side_effect = [
+        {"items": [{"id": a, "result": {"prediction_short": "AI"}}], "failed_items": []},
+        {"items": [{"id": b, "result": {"prediction_short": "Human"}},
+                   {"id": c, "result": {"prediction_short": "Mixed"}}], "failed_items": []},
+    ]
+    result = CliRunner().invoke(main, [a, b, c])
+    assert result.exit_code == 0
+    assert result.stdout.splitlines() == [f"{a}: AI", f"{b}: Human", f"{c}: Mixed"]
+    sent = [[i["id"] for i in call.kwargs["items"]] for call in client.submit_bulk.call_args_list]
+    assert sent == [[a], [b, c]]
+
+
+def test_later_bulk_request_failure_keeps_paid_results(
+    client: MagicMock, tmp_path: Path
+) -> None:
+    a = write(tmp_path, "a.md", " ".join(["w"] * 60000))
+    b = write(tmp_path, "b.md", " ".join(["w"] * 50000))
+    client.submit_bulk.side_effect = [{"bulk_id": "b1"}, PangramError("HTTP 402 insufficient credits")]
+    client.get_bulk_results.return_value = {
+        "items": [{"id": a, "result": {"prediction_short": "AI"}}], "failed_items": []}
+    result = CliRunner().invoke(main, [a, b])
+    assert result.exit_code == 1
+    assert result.stdout.strip() == f"{a}: AI"
+    assert "bulk request 2 of 2" in result.stderr
+    assert f"{b}: error: HTTP 402" in result.stderr
 
 
 def test_dry_run_rejects_account_flags(client: MagicMock) -> None:
