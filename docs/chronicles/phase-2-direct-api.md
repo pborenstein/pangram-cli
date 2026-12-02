@@ -52,3 +52,15 @@
 **Decisions**: none
 
 **Files**: `CLAUDE.md`, `docs/IMPLEMENTATION.md`
+
+## Entry 11: v0.4.0 (2026-12-02)
+
+**What**: Fast-forward merged `api-rewrite` into main and released v0.4.0.
+
+**Why**: tlapoatl confirmed it is unaffected. It calls `pangram --json` with absolute paths or stdin, keeps batches under 1,000 blocks itself, never uses `-n`, and relies on the bulk idempotency key by writing bulk files at fixed paths.
+
+**How**: Version bump in `pyproject.toml` and `__init__.py`, CHANGELOG `[0.4.0]`, tag `v0.4.0`, GitHub release.
+
+**Decisions**: none
+
+**Files**: commit `d152b50`

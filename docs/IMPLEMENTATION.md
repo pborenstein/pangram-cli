@@ -8,7 +8,7 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 |-------|------|--------|
 | 0 | MVP | Complete |
 | 1 | Pangram 4 rewrite + bulk | Complete |
-| 2 | Direct API client + `pangram api` | In progress |
+| 2 | Direct API client + `pangram api` | Complete |
 
 ## Phase 0: MVP (Complete)
 
@@ -72,7 +72,7 @@ CLI tool for detecting AI-generated text using the Pangram Labs API.
 
 ---
 
-## Phase 2: Direct API client + `pangram api` (In progress)
+## Phase 2: Direct API client + `pangram api` (Complete)
 
 **Goal**: Replace `pangram-sdk` with a small HTTP client of our own, add a `pangram api` command modeled on [`gh api`](https://cli.github.com/manual/gh_api), and keep every existing behavior in the tlapoatl contract unchanged.
 
@@ -154,7 +154,7 @@ The command stays as close to the real API as possible: one invocation is one HT
 - [x] Note to tlapoatl about both breaking changes (2026-12-02)
 - [ ] Multipart uploads (file, video) are unsupported in `pangram api`; add only if needed
 - [x] One live check of single and bulk against the new client. **Billable: ask first.**
-- [ ] Cut v0.4.0
+- [x] Merge `api-rewrite` (fast-forward) and cut v0.4.0 (2026-12-02)
 
 ### Settled (2026-12-01)
 

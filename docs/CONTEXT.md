@@ -2,23 +2,22 @@
 phase: 2
 phase_name: Direct API client + pangram api
 updated: 2026-12-02
-last_commit: b76c423
-last_entry: phase-2, entry 10
+last_commit: d152b50
+last_entry: phase-2, entry 11
 ---
 
 ## Current Focus
 
-On branch `api-rewrite`: replacing `pangram-sdk` with our own HTTP client and adding `pangram api`, a `gh api`-style raw request command. Code is done and tested; output shapes are unchanged, with two breaking changes (reserved `api`, dry-run exit on split sets). Plan in `docs/IMPLEMENTATION.md` Phase 2.
+v0.4.0 is released from main: the CLI calls the REST API directly (no `pangram-sdk`), `pangram api` sends raw requests, and bulk sets over 1,000 blocks are split. Phase 2 is complete.
 
 ## Active Tasks
 
-- [x] Plan, DEC-011/012/013
-- [x] 2b client, 2c `pangram api`, 2d port + drop SDK, 2e bulk splitting (b76c423)
-- [x] README, CHANGELOG, CLAUDE.md
-- [x] Idempotency-Key: honored on `/bulk`, ignored on `/task` (2026-12-02)
-- [x] Live single + bulk on the new client: costs matched estimates
-- [x] Note to tlapoatl sent (2026-12-02)
-- [ ] Merge `api-rewrite`, cut v0.4.0
+- [x] Client, `pangram api`, SDK removal, bulk splitting (b76c423)
+- [x] Idempotency verified: `/bulk` honors the key, `/task` ignores it
+- [x] tlapoatl confirmed it is unaffected
+- [x] Merge and cut v0.4.0
+- [ ] Optional: multipart uploads (file, video) in `pangram api`, only if needed
+- [ ] Optional: stdin multi-input (JSON lines `id`/`text`); tlapoatl uses temp files and has not asked
 
 ## Blockers
 
@@ -26,12 +25,11 @@ None.
 
 ## Context
 
-- `pangram api` mirrors the real API: one request per invocation, body printed as sent, no `x-pb-data`, no polling, paging, or 429 retry, no special image/video handling (Philip, 2026-12-01)
-- Billable endpoints in `pangram api` need `--yes` (DEC-013)
-- SDK `predict()` returns the `GET /task/{id}` body unchanged, so output shapes survive the switch; existing test assertions must still pass
-- `Idempotency-Key`: `/bulk` replays without billing; `/task` ignores it (verified 2026-12-02)
-- Live calls cost money: ask first. `pangram -n`, `--usage`, `--balance` are free.
+- `pangram api` mirrors the real API: one request per invocation, body printed as sent; billable endpoints need `--yes` (DEC-012, DEC-013)
+- tlapoatl relies on the bulk idempotency key: it writes bulk files at fixed paths so a retry replays the job
+- Single-input retries bill again; a timeout prints the `task_id` for a free `pangram api /task/ID`
+- Live calls cost money: ask first. `pangram -n`, `--usage`, `--balance`, and GETs are free.
 
 ## Next Session
 
-Merge `api-rewrite` into main and cut v0.4.0, after any reply from tlapoatl.
+No planned work. Start from tlapoatl requests or the optional tasks above.
