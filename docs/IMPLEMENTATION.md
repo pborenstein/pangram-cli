@@ -153,6 +153,7 @@ The command stays as close to the real API as possible: one invocation is one HT
 - [x] CHANGELOG: `api` reserved word, bulk splitting exit status
 - [x] Note to tlapoatl about both breaking changes (2026-12-02)
 - [ ] Multipart uploads (file, video) are unsupported in `pangram api`; add only if needed
+- [ ] `client.wait_for_bulk` timeout message says results are kept 48 hours; the server reports `expires_at` 9 days out. Use `expires_at` or drop the number.
 - [x] One live check of single and bulk against the new client. **Billable: ask first.**
 - [x] Merge `api-rewrite` (fast-forward) and cut v0.4.0 (2026-12-02)
 

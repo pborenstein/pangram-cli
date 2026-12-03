@@ -130,6 +130,12 @@ Stable facts that sessions need. Current work state lives in
   against `/usage`): `POST /bulk` honors it, and a repeat with the same
   key returns the original `bulk_id` without billing. `POST /task`
   ignores it, so a repeat creates a new task and bills again.
+- **Retention** (observed 2026-12-01 to 2026-12-03, not documented for
+  text tasks): `GET /task/{id}` returned the result at 0.5 hours and 404
+  at 25.5 hours. A bulk job reports `expires_at` 9 days after
+  `created_at` (the bulk docs say 48 hours), and at 25.5 hours
+  `/bulk/{id}/results` still held the full result for a task whose
+  `/task/{id}` was already 404.
 - **`notice`**: submit responses for `pangram-4` carry a `notice` object
   saying it is served by `pangram-4.1` (seen 2026-12-02). Task results
   report `version: "4.1"`.

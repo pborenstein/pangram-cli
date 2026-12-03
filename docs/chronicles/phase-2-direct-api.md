@@ -64,3 +64,20 @@
 **Decisions**: none
 
 **Files**: commit `d152b50`
+
+## Entry 12: Result retention (2026-12-03)
+
+**What**: Measured how long the API keeps results, using the task and bulk ids from Entry 10. All checks were free GETs.
+
+**Why**: Philip noticed `GET /task/{id}` returns a finished result again, and the API reference gives no retention for text tasks.
+
+**How**:
+
+- `/task/{id}` for both text tasks: result at 0.5 hours, `Task not found` (404) at 25.5 hours
+- `/bulk/{id}`: `expires_at` is 777,600 s (9 days) after `created_at`; the bulk docs say 48 hours
+- `/bulk/{id}/results` at 25.5 hours still held the full result for `b9cf980f-...`, whose `/task/` lookup was already 404
+- Earlier sessions have no task ids to test with: the SDK never exposed them
+
+**Decisions**: none
+
+**Files**: `CLAUDE.md`
